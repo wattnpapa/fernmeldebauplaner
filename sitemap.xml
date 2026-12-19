@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Verzeichnis der vier Seiten, die eine Adresse haben. Die Planungen selbst
+<!-- Verzeichnis der fünf Seiten, die eine Adresse haben. Die Planungen selbst
      stehen nicht darin und können es nicht: sie liegen im Browser des Nutzers
      und sind von außen weder erreichbar noch auffindbar.
 
@@ -33,6 +33,10 @@
   <url>
     <loc>https://fmbauplaner.app/datenschutz.html</loc>
     <lastmod>2026-08-30</lastmod>
+  </url>
+  <url>
+    <loc>https://fmbauplaner.app/dienstleistungen.html</loc>
+    <lastmod>2026-12-19</lastmod>
   </url>
 
 </urlset>

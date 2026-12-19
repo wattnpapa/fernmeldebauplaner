@@ -167,6 +167,9 @@ footer a { color: var(--text-schwach); }
   background: #fff; color: var(--thw); font-weight: 600; text-decoration: none;
 }
 .aufruf-knopf:hover { background: #e8eefb; color: var(--thw); }
+/* Derselbe Knopf außerhalb des blauen Kastens: dort trüge Weiß auf Weiß nicht. */
+.aufruf-knopf.anfrage { background: var(--thw); color: #fff; }
+.aufruf-knopf.anfrage:hover { background: #002a80; color: #fff; }
 
 /* Sprungziele dürfen nicht unter der Kopfleiste landen. Die Leiste klebt zwar
    nicht, aber der Abstand hält die Überschrift auch beim Sprung frei. */

@@ -623,10 +623,11 @@ Dann `http://localhost:8899` öffnen.
 ```
 CNAME                 Domain für GitHub Pages
 robots.txt            Freigabe für Suchmaschinen, Verweis auf die Sitemap
-sitemap.xml           Die vier Adressen der Seite (lastmod setzt der Workflow)
+sitemap.xml           Die fünf Adressen der Seite (lastmod setzt der Workflow)
 index.html            Grundgerüst der Oberfläche
 autor/index.html      Über den Autor (statische Seite)
 impressum.html        Anbieterkennzeichnung nach § 5 DDG
+dienstleistungen.html Gewerbliche Dienstleistungen rund um die Anwendung
 datenschutz.html      Datenschutzerklärung
 cloud-rueckweg.html   Rückweg der Anmeldung an einem eigenen Speicher
 css/app.css           Oberfläche
@@ -879,6 +880,23 @@ Anbieterkennzeichnung in [`impressum.html`](impressum.html). Beide sind in der
 Anwendung über **Datei → Impressum / Datenschutz** erreichbar.
 
 ---
+
+## Kommerzielle Dienstleistungen
+
+Die Software steht unter der EUPL-1.2 und darf im Rahmen dieser Lizenz frei genutzt,
+verändert und weitergegeben werden. Unabhängig davon bietet Johannes Rudolph Behörden,
+Organisationen und Unternehmen gewerbliche Dienstleistungen rund um die Anwendung an:
+Einführung und Beratung, Softwarepflege, individuelle Weiterentwicklung, Schulung,
+Bereitstellung und Dokumentation. Sie werden einzeln vereinbart und ändern nichts an den
+Rechten aus der Lizenz. Die Nutzung der frei verfügbaren Software setzt keinen
+Dienstleistungsvertrag voraus.
+
+Einzelheiten und Kontakt:
+[fmbauplaner.app/dienstleistungen.html](https://fmbauplaner.app/dienstleistungen.html)
+
+Davon zu trennen ist die freiwillige Unterstützung über
+[Buy Me a Coffee](https://buymeacoffee.com/wattnpapa): Sie ist eine Zuwendung ohne
+Gegenleistung und begründet keinen Anspruch auf Unterstützung oder Fristen.
 
 ## Lizenz
 
