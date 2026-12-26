@@ -15,6 +15,7 @@
    verworfenen Wege – steht in `TEILEN.md`. */
 
 import {
+  alterPunkt, istAlterPunkt,
   SCHEMA, neuesProjekt, neueStrecke, neuerPunkt, neuesZeichen, neueFlaeche, neuesBild,
   neueRelaisstelle, neuerBau, neuerBauabschnitt, neuerIstPunkt, neueMaterialzeile,
   neueBaumeldung, neuePruefzeile, neuePruefung, bauBegonnen, pruefungGehaltvoll,
@@ -105,6 +106,15 @@ const stelleVon = (liste, kennung) => {
   const i = (liste || []).findIndex(x => x && x.id === kennung);
   return i >= 0 ? i : undefined;
 };
+
+/* Die Grenzen einer Teilstrecke reisen als Stelle wie jeder Punktverweis. Was
+   sich nicht auflösen lässt, bleibt als alte Nummer stehen (`alterPunkt` in
+   `state.js`) und wird nie leer – leer hieße „ganze Leitung“. */
+const teilstelle = (punkte, kennung) =>
+  istAlterPunkt(kennung) ? kennung : stelleVon(punkte, kennung) ?? alterPunkt();
+export const teilkennung = (wert, punktKennung) =>
+  Number.isInteger(wert) ? punktKennung(wert) || alterPunkt(wert + 1)
+    : istAlterPunkt(wert) ? wert : null;
 
 /**
  * Trägt diese Strecke bei dieser Auswahl überhaupt etwas, das hinausginge?
@@ -275,6 +285,8 @@ function bauVerschlanken(s, nur = null) {
         /* Wessen Messung eine Zeile ist, weiß der Planer beim Einspielen – wie
            `gemeldetVon` eine Notiz über den Empfang, die nicht mit hinausgeht. */
         delete w.von;
+        if (z.vonPunkt) w.vonPunkt = teilstelle(s.punkte, z.vonPunkt);
+        if (z.bisPunkt) w.bisPunkt = teilstelle(s.punkte, z.bisPunkt);
         return w;
       });
     }
@@ -365,6 +377,12 @@ function bauAuffuellen(objekt) {
     }
     for (const m of (Array.isArray(s.bau.meldungen) ? s.bau.meldungen : [])) {
       if (m) m.abschnitt = abschnittKennung(m.abschnitt);
+    }
+    const staemme = s.bau.pruefung && s.bau.pruefung.staemme;
+    for (const z of (Array.isArray(staemme) ? staemme : [])) {
+      if (!z) continue;
+      z.vonPunkt = teilkennung(z.vonPunkt, punktKennung);
+      z.bisPunkt = teilkennung(z.bisPunkt, punktKennung);
     }
   }
   return objekt;
@@ -688,18 +706,29 @@ export async function planungAusFragment(fragment = location.hash) {
    oder `null` für den ganzen Bogen (siehe `bauVerschlanken`). */
 export function alsBaumeldung(projekt, strecken, von = '', auswahl = null) {
   const gemeldet = (strecken || []).filter(s => meldungTraegt(s, auswahl ? auswahl(s) : null));
+  const zeilen = gemeldet.map(s => ({
+    name: s.name,
+    sollPunkte: (s.punkte || []).length,
+    bau: bauVerschlanken(s, auswahl ? auswahl(s) : null)
+  }));
   return {
-    fassung: 1,
+    fassung: zeilen.some(brauchtFassung2) ? 2 : 1,
     planung: projekt.name || '',
     von: String(von || ''),
     gemeldet: new Date().toISOString(),
-    strecken: gemeldet.map(s => ({
-      name: s.name,
-      sollPunkte: (s.punkte || []).length,
-      bau: bauVerschlanken(s, auswahl ? auswahl(s) : null)
-    }))
+    strecken: zeilen
   };
 }
+
+/* Fassung 2 nur, wo sie gebraucht wird. Eine ältere Seite kennt Teilstrecke
+   und Entstörung nicht: sie führte „Stamm 1“ zweier Teilstrecken zu einer
+   Zeile zusammen und höbe mit einer durchgefallenen Nachmessung die Übergabe
+   auf – still. Mit der höheren Fassung sagt sie, dass sie neu zu laden ist.
+   Alles andere geht weiter als 1 hinaus und bleibt dort lesbar. */
+const MELDUNG_FASSUNG = 2;
+const FELDER_FASSUNG_2 = ['vonPunkt', 'bisPunkt', 'schleife', 'isolation', 'daempfung', 'entstoerung'];
+const brauchtFassung2 = m => ((m.bau && m.bau.pruefung && m.bau.pruefung.staemme) || [])
+  .some(z => FELDER_FASSUNG_2.some(f => z[f] !== undefined));
 
 /** Eine Baumeldung als Link. Wirft, wenn der Browser nicht packen kann. */
 export async function meldungAlsLink(projekt, strecken, von = '', auswahl = null) {
@@ -721,7 +750,7 @@ export async function meldungAlsLink(projekt, strecken, von = '', auswahl = null
  */
 export function neuereMeldungsFassung(o) {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return 0;
-  if (!Number.isInteger(o.fassung) || o.fassung <= 1 || !Array.isArray(o.strecken)) return 0;
+  if (!Number.isInteger(o.fassung) || o.fassung <= MELDUNG_FASSUNG || !Array.isArray(o.strecken)) return 0;
   if (o.kopf || o.ansicht || o.zeichen || o.flaechen) return 0;
   return o.fassung;
 }
@@ -731,7 +760,7 @@ export const neuereMeldungFehler = fassung => Object.assign(
 
 const neuereMeldungText = fassung =>
   `Diese Baumeldung stammt von einer neueren Version des FMBauplaners (Fassung ${fassung}, ` +
-  'diese Seite kennt 1). Sie wird nicht gelesen und nichts davon eingespielt – alle Fenster ' +
+  `diese Seite kennt ${MELDUNG_FASSUNG}). Sie wird nicht gelesen und nichts davon eingespielt – alle Fenster ` +
   'dieser Seite schließen und neu öffnen (erst dann gilt die neue Version), dann den Link ' +
   'bzw. die Datei noch einmal öffnen, oder den Trupp bitten, mit ' +
   'derselben Version zu melden.';
@@ -750,7 +779,7 @@ const neuereMeldungText = fassung =>
  */
 export function istBaumeldung(o) {
   if (!o || typeof o !== 'object') return false;
-  if (o.fassung !== 1 || !Array.isArray(o.strecken)) return false;
+  if (!(o.fassung >= 1 && o.fassung <= MELDUNG_FASSUNG) || !Array.isArray(o.strecken)) return false;
   if (o.kopf || o.ansicht) return false;
   const listeOderNichts = w => w === undefined || w === null || Array.isArray(w);
   return o.strecken.every(m => {

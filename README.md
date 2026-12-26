@@ -341,10 +341,16 @@ den Kartenanbietern abruft, und ein anonymer Zählimpuls beim Start – siehe
 - **Baumeldungen** auf Knopfdruck mit der Uhrzeit, die sich selbst einträgt. Nach jeder
   Kabellänge oder nach befohlener Zeit ist eine Meldung an die Anfangsstelle
   durchzugeben; mitgeschrieben ergeben sie die Bauzeiten
-- **Prüfung und Übergabe:** je Leitungsstamm eine Zeile mit Prüfart, Ergebnis, Messwert
-  und Prüfer, darunter an wen, wann und durch wen übergeben wurde. Ein nicht bestandener
+- **Prüfung und Übergabe:** je Leitungsstamm eine Zeile mit Prüfart, Ergebnis und Prüfer,
+  dazu Schleifenwiderstand (Ω), Isolationswiderstand (MΩ) und Dämpfung (dB), soweit
+  gemessen. „von Punkt“ und „bis Punkt“ grenzen die Messung auf eine Teilstrecke ein.
+  Darunter an wen, wann und durch wen übergeben wurde. Ein nicht bestandener
   oder noch offener Stamm hebt die Übergabe auf – übergeben ist die Leitung erst, wenn
   die befohlenen Übernahmemessungen abgeschlossen sind
+- **Entstörung:** nach der Übergabe legt „Störung: nachmessen“ an der Prüfzeile eine
+  eigene Zeile an, mit dem Übergabewert daneben. Der bleibt stehen, und eine nicht
+  bestandene Nachmessung hebt die Übergabe nicht auf; die Strecke trägt dann „Störung
+  nicht behoben“, bis dieselbe Teilstrecke wieder bestanden ist
 - Baustand je Strecke (noch nicht begonnen, im Bau, gebaut, übergeben), geplante gegen
   gebaute Länge und ein Feld für die Meldung an den S 6
 - **Baudokumentation als viertes Druckblatt:** was gebaut wurde, in A4 und A3, hoch und

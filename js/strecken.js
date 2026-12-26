@@ -1012,7 +1012,7 @@ export class StreckenLayer {
          Verweis darauf stehen, gälte eine Aufnahme weiter als „wie geplant“
          für einen Punkt, den es nicht mehr gibt: sie verschwände aus der
          Bauliste, während der Kopf sie weiter als bestätigt zählt. */
-      if (weg) sollPunktGeloescht(s, weg.id);
+      if (weg) sollPunktGeloescht(s, weg.id, s.punkte.length + 1);
       this._artenAktualisieren(s);
     }, 'strecke');
   }

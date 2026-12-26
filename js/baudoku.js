@@ -17,7 +17,8 @@
 import {
   store, neuerBau, neuerBauabschnitt, neuerIstPunkt, baustandById, istquelleById, punktartById,
   neueMaterialzeile, neueBaumeldung, neuePruefzeile, neuePruefung,
-  materialZusammenfassen, bauBegonnen, pruefungGehaltvoll, bildAufKarte
+  materialZusammenfassen, bauBegonnen, pruefungGehaltvoll, bildAufKarte,
+  alterPunkt, istAlterPunkt, zaehltZurUebergabe
 } from './state.js';
 import { distanz, streckenlaenge, peilung, himmelsrichtung, meter, formatLaenge } from './geo.js';
 import { MATERIALKATALOG, PRUEFART_JE_KABEL, bauweiseById, materialById } from './vorschrift.js';
@@ -410,9 +411,12 @@ export function bauabschnittLoeschen(strecke, aid) {
  * mehr. Ihn mitzulöschen hieße, eine Messung wegen einer Planungsänderung zu
  * verwerfen.
  *
+ * `nr` ist die Nummer, die der Punkt hatte: an der Teilstrecke einer Messung
+ * bleibt sie stehen (`alterPunkt` in `state.js`).
+ *
  * Nur innerhalb von `store.aendern` aufrufen.
  */
-export function sollPunktGeloescht(strecke, pid) {
+export function sollPunktGeloescht(strecke, pid, nr) {
   const bau = strecke.bau;
   if (!bau) return;
   bau.punkte.forEach(pt => { if (pt.sollPunkt === pid) pt.sollPunkt = null; });
@@ -422,6 +426,10 @@ export function sollPunktGeloescht(strecke, pid) {
     if (a.ausfallNach === pid) a.ausfallNach = null;
   });
   if (bau.ausfallNach === pid) bau.ausfallNach = null;
+  pruefzeilen(strecke).forEach(z => {
+    if (z.vonPunkt === pid) z.vonPunkt = alterPunkt(nr);
+    if (z.bisPunkt === pid) z.bisPunkt = alterPunkt(nr);
+  });
 }
 
 /**
@@ -435,7 +443,10 @@ export function sollPunktGeloescht(strecke, pid) {
  * Nur innerhalb von `store.aendern` aufrufen.
  */
 export function bauUmkehren(strecke) {
-  if (strecke.bau) strecke.bau.punkte.reverse();
+  if (!strecke.bau) return;
+  strecke.bau.punkte.reverse();
+  /* „Punkt 5 bis 2“ wäre danach dieselbe Teilstrecke, verkehrt gelesen. */
+  pruefzeilen(strecke).forEach(z => { [z.vonPunkt, z.bisPunkt] = [z.bisPunkt, z.vonPunkt]; });
 }
 
 // -------------------------------------------------------------- Material
@@ -604,10 +615,83 @@ export const pruefzeilen = s => (s && s.bau && s.bau.pruefung && s.bau.pruefung.
 export function pruefzeileAnlegen(strecke) {
   const pr = pruefungSichern(strecke);
   const art = PRUEFART_JE_KABEL[strecke.kabeltyp] || 'messung';
-  const z = neuePruefzeile({ art, stamm: `Stamm ${pr.staemme.length + 1}`, ...nachtragFelder() });
+  const z = neuePruefzeile({ art, stamm: `Stamm ${pr.staemme.filter(zaehltZurUebergabe).length + 1}`, ...nachtragFelder() });
   pr.staemme.push(z);
   return z;
 }
+
+/**
+ * Eine Nachmessung bei der Entstörung anlegen – als eigene Zeile neben dem
+ * Übergabewert, mit demselben Stamm und derselben Teilstrecke. Den alten Wert
+ * zu überschreiben nähme dem Entstörtrupp den Vergleich, um den es ihm geht.
+ *
+ * Nur innerhalb von `store.aendern` aufrufen.
+ */
+export function entstoerungAnlegen(strecke, vorlage) {
+  const pr = pruefungSichern(strecke);
+  const z = neuePruefzeile({ art: vorlage.art, stamm: vorlage.stamm,
+    vonPunkt: vorlage.vonPunkt, bisPunkt: vorlage.bisPunkt,
+    entstoerung: new Date().toISOString(), ...nachtragFelder() });
+  pr.staemme.push(z);
+  return z;
+}
+
+const stammGleich = (a, b) => String(a.stamm || '').trim().toLowerCase() ===
+  String(b.stamm || '').trim().toLowerCase();
+const teilGleich = (a, b) => (a.vonPunkt || null) === (b.vonPunkt || null) &&
+  (a.bisPunkt || null) === (b.bisPunkt || null);
+
+/** Die Prüfzeile der Übergabe, mit der eine Nachmessung zu vergleichen ist:
+ *  dieselbe Teilstrecke, sonst die ganze Leitung desselben Stammes. */
+export function uebergabewertZu(strecke, z) {
+  const gleicher = pruefzeilen(strecke).filter(x => zaehltZurUebergabe(x) && stammGleich(x, z));
+  return gleicher.find(x => teilGleich(x, z)) ||
+    gleicher.find(x => !x.vonPunkt && !x.bisPunkt) || null;
+}
+
+/** Die Nachmessungen, die nicht bestanden sind und auf die keine bestandene
+ *  gefolgt ist – je Stamm und Teilstrecke zählt die jüngste mit Ergebnis. */
+export function offeneStoerungen(strecke) {
+  const mit = pruefzeilen(strecke).filter(z => z.entstoerung && z.bestanden !== null)
+    .sort((a, b) => a.entstoerung.localeCompare(b.entstoerung));
+  return mit.filter((z, i) => z.bestanden === false &&
+    !mit.slice(i + 1).some(n => stammGleich(n, z) && teilGleich(n, z)));
+}
+
+/** „Punkt 2–4“, „ab Punkt 2“ – leer, wenn die ganze Leitung gemessen wurde */
+export function teilstreckeText(strecke, z) {
+  const nr = w => {
+    if (istAlterPunkt(w)) return w === '~?' ? '?' : `${w.slice(1)} (alte Nr.)`;
+    const i = ((strecke && strecke.punkte) || []).findIndex(pt => pt.id === w);
+    return i >= 0 ? String(i + 1) : '?';
+  };
+  if (z.vonPunkt && z.bisPunkt) return `Punkt ${nr(z.vonPunkt)}–${nr(z.bisPunkt)}`;
+  if (z.vonPunkt) return `ab Punkt ${nr(z.vonPunkt)}`;
+  return z.bisPunkt ? `bis Punkt ${nr(z.bisPunkt)}` : '';
+}
+
+/** „Stamm 1, Punkt 2–4“ – so steht eine Prüfzeile in Warnung und Funkspruch */
+export const stammText = (strecke, z) => {
+  const name = String((z && z.stamm) || '').trim(), teil = z ? teilstreckeText(strecke, z) : '';
+  return name && teil ? `${name}, ${teil}` : name || (teil && `Stamm ohne Namen, ${teil}`);
+};
+
+/* Die Messgrößen einer Prüfzeile. Eine Liste, weil Oberfläche, Blatt und
+   Vordruck dieselben Felder in derselben Reihenfolge tragen müssen: vom Bogen
+   wird abgeschrieben. Sollwerte stehen nicht dabei, die Handbücher nennen für
+   die Teilstrecke keine. */
+export const MESSGROESSEN = [
+  { feld: 'schleife',  name: 'Schleife',  einheit: 'Ω' },
+  { feld: 'isolation', name: 'Isolation', einheit: 'MΩ' },
+  { feld: 'daempfung', name: 'Dämpfung',  einheit: 'dB' }
+];
+
+/** „Schleife 96 Ω · Isolation 200 MΩ · Klemme erneuert“ */
+export const messwertText = z => [
+  ...MESSGROESSEN.filter(m => Number.isFinite(z[m.feld])).map(m =>
+    `${m.name} ${z[m.feld].toLocaleString('de-DE', { maximumFractionDigits: 3 })}\u00a0${m.einheit}`),
+  String(z.ergebnis || '').trim()
+].filter(Boolean).join(' · ');
 
 export function pruefzeileLoeschen(strecke, zid) {
   const pr = strecke.bau && strecke.bau.pruefung;
@@ -626,7 +710,7 @@ export function pruefzeileLoeschen(strecke, zid) {
  */
 export function uebergabestand(strecke) {
   const pr = (strecke.bau && strecke.bau.pruefung) || null;
-  const zeilen = pruefzeilen(strecke);
+  const zeilen = pruefzeilen(strecke).filter(zaehltZurUebergabe);
   const durchgefallen = zeilen.filter(z => z.bestanden === false).length;
   const offen = zeilen.filter(z => z.bestanden === null).length;
   const bestanden = zeilen.filter(z => z.bestanden === true).length;
@@ -1573,6 +1657,7 @@ export function bauzeile(strecke) {
      als grünes „gebaut“ – der Baustand sagt, was der Trupp gemeldet hat, nicht
      ob es trägt. */
   if (k.uebergabe.durchgefallen) warnungen.unshift('Prüfung nicht bestanden');
+  if (offeneStoerungen(strecke).length) warnungen.unshift('Störung nicht behoben');
   const meldung = ((strecke.bau && strecke.bau.abweichung) || '').trim();
   /* Der Geräteausfall steht an der Strecke und nicht nur im Rückmeldeblock des
      Trupps: ohne ihn war „seit 3 h ohne Meldung“ derselbe Satz für einen
@@ -1592,10 +1677,12 @@ export function bauzeile(strecke) {
   /* Welche Stämme durchgefallen sind: „Prüfung nicht bestanden“ allein schickte
      den Planer in die Prüfzeilen, den Stamm zu suchen. Die Warnung selbst
      bleibt ein fester Wortlaut – Summenband, Lagekarte und Tests zählen daran. */
-  const durchStaemme = pruefzeilen(strecke).filter(z => z.bestanden === false)
-    .map(z => String(z.stamm || '').trim()).filter(Boolean);
+  const durchStaemme = pruefzeilen(strecke)
+    .filter(z => zaehltZurUebergabe(z) && z.bestanden === false)
+    .map(z => stammText(strecke, z)).filter(Boolean);
+  const stoerStaemme = offeneStoerungen(strecke).map(z => stammText(strecke, z)).filter(Boolean);
   return { stand: k.stand, text: teile.join(' · '), warnungen, meldung, zuletzt, trupp: truppText,
-    ausfall, zurueck, luecke: k.lueckeLaenge || 0, durchStaemme,
+    ausfall, zurueck, luecke: k.lueckeLaenge || 0, durchStaemme, stoerStaemme,
     /* Die letzte Meldung, die der Planer abgewiesen hat ({ code, zeit, von }):
        das Feld liefert `baumeldung.js`; wo es fehlt, bleibt es null. Die Liste
        nennt sie, damit „zuletzt“ nicht nach einer angekommenen Meldung klingt. */

@@ -1649,6 +1649,10 @@ Leere laufen lässt.
 | Gröbere Kachel | wird nach dem Funkloch still nachgeholt, kein `redraw()` |
 | Ausgefallenes Gerät | ist nicht überfällig: „Gerät ausgefallen – Papier“ |
 | Aufgehobene Übergabe | steht an der Strecke, bis die Meldung gesehen ist |
+| Teilstrecke einer Messung | „von“ und „bis“ als Punktkennung an der Prüfzeile (Schema 22); fällt der Punkt weg, bleibt die alte Nummer stehen (`~4`) und wird nie leer – leer hieße „ganze Leitung“ |
+| Messgrößen | Schleife, Isolation, Dämpfung als Zahl, Bemerkung daneben; alte Bemerkungen („96 Ω“) werden nicht umgedeutet, Sollwerte je Teilstrecke gibt es nicht |
+| Entstörung | eigene Prüfzeile mit Stempel (`entstoerung`), zählt nicht zur Übergabe und hebt sie nicht auf; verworfen: den Übergabewert überschreiben |
+| Fassung der Baumeldung | 2 nur, wenn eine Prüfzeile die Felder von Schema 22 trägt, sonst 1 – eine ältere Seite würde Teilstrecken still zusammenführen |
 | Nachmessung | gehört der Prüfzeile (`von`), nicht dem letzten Absender der Strecke |
 | Funkformel nach „Einspielen“/„Verwerfen“ | geht nur mit „Schließen“ zu, nennt Verlust, Nicht-Übernommenes, Ausgelassenes, Rückfragen |
 | Speicherfehler | eigene Form (✖, Rotfläche), nie als Normalfall; Rollback meldet `zurueckgenommen` |

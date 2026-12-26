@@ -5,7 +5,7 @@
 import {
   store, punktartById, kabelById, VERLEGEARTEN, abschnittById, abschnittGewaehlt, streckenUnter,
   abschnitteGeordnet, abschnittTiefe, abschnittPfad, abschnittBaum, aufEinerLinie, planKennung,
-  BAUSTAENDE
+  BAUSTAENDE, zaehltZurUebergabe
 } from './state.js';
 import {
   StreckenLayer, kennzahlen, gesamtKennzahlen, segmentLaengen, kumuliert, escapeHtml, kabelzeichen,
@@ -23,6 +23,7 @@ import {
   bauBegonnen, baukennzahlen, istPunkte, bauabschnitte, bauabschnittById, sollZuIst,
   punktartText, istKurz,
   materialzeilen, materialSumme, materialSoll, meldungenNachZeit, pruefzeilen,
+  teilstreckeText, messwertText, uebergabewertZu, MESSGROESSEN,
   quelleText, uhrzeit, ABWEICHUNG_SCHWELLE, bilderAnStrecke, BILD_KORRIDOR, truppAmGeraet,
   auftragsTrupps, baumeldungen, uebergabestand, bauzeile
 } from './baudoku.js';
@@ -2309,6 +2310,9 @@ function standmarkenLegendeHTML(strecken, stand = Date.now()) {
   if (warn.has('Prüfung nicht bestanden')) teile.push(
     `<span class="lg-eintrag">${marke('bz-warn bz-fehl', '✖ Prüfung nicht bestanden')}` +
     'Übernahmemessung durchgefallen – nicht zu übergeben</span>');
+  if (warn.has('Störung nicht behoben')) teile.push(
+    `<span class="lg-eintrag">${marke('bz-warn', '⚠ Störung nicht behoben')}` +
+    'Nachmessung bei der Entstörung nicht bestanden</span>');
   if (warn.has('abseits')) teile.push(`<span class="lg-eintrag">${marke('bz-warn', '⚠ abseits')}` +
     'Punkt weit neben der Trasse</span>');
   if (zeilen.some(z => z.meldung)) teile.push(`<span class="lg-eintrag">${marke('bz-s6', '✉ S&nbsp;6 (1)')}` +
@@ -3232,22 +3236,30 @@ function baunachweisPruefungHTML(s) {
   const kasten = '<td class="ankreuzen"><span class="kasten" aria-hidden="true"></span></td>';
   /* Mit Datum: die Übernahmemessung liegt oft am Tag nach dem Bau, und die
      Prüfzeile im Gerät nimmt beides auf. */
-  const zeile = n => `<tr><td>Stamm ${n}</td><td>${escapeHtml(art.name)}</td>
-      <td class="ausfuellen"></td>${kasten}${kasten}
+  /* Gemessen wird in drei Größen, besprochen nur mit einem Satz – die Spalten
+     sind dieselben wie die Felder im Gerät. Die Prüfart steht dann nur in der
+     Fußnote: für eine eigene Spalte reicht A4 hoch nicht. */
+  const messen = art.id !== 'sprechprobe';
+  const leer = '<td class="ausfuellen"></td>';
+  const zeile = n => `<tr><td>${n ? `Stamm ${n}` : ''}</td>${leer}
+      ${messen ? leer.repeat(MESSGROESSEN.length) : leer}${kasten}${kasten}
       <td class="ausfuellen"></td><td class="ausfuellen"></td><td class="ausfuellen"></td></tr>`;
   return `<section class="bl-abschnitt bl-baunachweis">
     <h2>Prüfung und Übergabe</h2>
-    <table class="tab-punkte tab-ausfuellen tab-nachweis-pruefung">
-      <thead><tr><th>Stamm</th><th>Art</th><th>Messwert / Ergebnis</th><th>bestanden</th>
+    <table class="tab-punkte tab-ausfuellen tab-nachweis-pruefung${messen ? ' mit-messung' : ''}">
+      <thead><tr><th>Stamm</th><th>Punkt von–bis</th>${messen
+        ? MESSGROESSEN.map(m => `<th>${m.name} <span class="masseinheit">${m.einheit}</span></th>`).join('')
+        : '<th>Ergebnis</th>'}<th>bestanden</th>
         <th>nicht bestanden</th><th>Datum</th><th>Uhrzeit</th><th>Prüfer</th></tr></thead>
-      <tbody>${Array.from({ length: staemme }, (_, i) => zeile(i + 1)).join('')}</tbody>
+      <tbody>${Array.from({ length: staemme }, (_, i) => zeile(i + 1)).join('')}${zeile(0).repeat(2)}</tbody>
     </table>
     <table class="tab-punkte tab-ausfuellen tab-nachweis-kopf">
       <thead><tr><th>Übergeben an</th><th>Datum / Uhrzeit</th><th>Name, Unterschrift</th></tr></thead>
       <tbody><tr>${'<td class="ausfuellen"></td>'.repeat(3)}</tr></tbody>
     </table>
     <p class="tab-fussnote">${escapeHtml(art.name)} nach ${escapeHtml(fundstelleText(art))}. Ohne
-      Kreuz gilt der Stamm als nicht geprüft. Im Baumodus unter „Übergabe“ in derselben
+      Kreuz gilt der Stamm als nicht geprüft. „Punkt von–bis“ bleibt leer, wenn die ganze Leitung
+      geprüft ist; Teilstrecken in die freien Zeilen. Im Baumodus unter „Übergabe“ in derselben
       Reihenfolge übernehmen.</p>
   </section>`;
 }
@@ -4006,6 +4018,8 @@ function baudokuNachweise(ziel, p, strecke, k, opt) {
   if (opt.pruefung) {
     tabelleFliessen(fluss, pruefungRahmenHTML, pruefungZeilenHTML(strecke));
     fluss.setze(elementAus(uebergabeHTML(k, strecke)));
+    const entstoerung = entstoerungZeilenHTML(strecke);
+    if (entstoerung) tabelleFliessen(fluss, entstoerungRahmenHTML, entstoerung);
   }
   if (opt.abweichungen) fluss.setze(elementAus(baudokuAbweichungHTML(strecke, k)));
   /* Die Bilder vor den Unterschriften: bestätigt wird der ganze Nachweis, und
@@ -4345,21 +4359,46 @@ function pruefungRahmenHTML(fortsetzung) {
    Bauplatz mit der Hand gefüllt werden. Das ist der Unterschied zwischen einem
    Nachweis und einer Auskunft – dieses Blatt geht mit hinaus. */
 function pruefungZeilenHTML(s) {
-  const zeilen = pruefzeilen(s);
+  const zeilen = pruefzeilen(s).filter(zaehltZurUebergabe);
   if (!zeilen.length) {
     const leer = '<tr class="pz-vordruck">' + '<td>&nbsp;</td>'.repeat(6) + '</tr>';
     return leer.repeat(4);
   }
-  return zeilen.map(z => `<tr>
-    <td>${escapeHtml(z.stamm || '')}</td>
+  return zeilen.map(z => pruefzeileHTML(s, z)).join('');
+}
+
+function pruefzeileHTML(s, z, dazu = '') {
+  const teil = teilstreckeText(s, z);
+  return `<tr>
+    <td>${escapeHtml(z.stamm || '')}${teil ? `<br>${escapeHtml(teil)}` : ''}</td>
     <td>${escapeHtml(pruefartById(z.art).name)}</td>
-    <td>${escapeHtml(z.ergebnis || '')}</td>
+    <td>${escapeHtml(messwertText(z))}${dazu}</td>
     <td>${z.bestanden === true ? 'bestanden'
          : z.bestanden === false ? '<b>nicht bestanden</b>' : 'offen'}</td>
-    <td class="mono">${escapeHtml(zeitDruck(z.zeit))}${nachtragHTML(z)}</td>
+    <td class="mono">${escapeHtml(z.entstoerung ? dtgOderStrich(z.zeit) : zeitDruck(z.zeit))}${nachtragHTML(z)}</td>
     <td>${escapeHtml(z.pruefer || '')}</td>
-  </tr>`).join('');
+  </tr>`;
 }
+
+/* Die Nachmessungen bei der Entstörung, jede mit dem Wert der Übergabe in
+   derselben Zelle: verglichen wird am Mast und nicht über zwei Blätter. Die
+   Zeit steht mit Datum, denn gestört ist die Leitung selten am Bautag. */
+function entstoerungRahmenHTML(fortsetzung) {
+  return `<section class="bl-abschnitt">
+    <h2>Entstörung${fortsetzung ? ' (Fortsetzung)' : ''}</h2>
+    <table class="tab-punkte tab-pruef">
+      <thead><tr><th>Stamm</th><th>Art</th><th>Messwert / Bemerkung</th>
+        <th>Ergebnis</th><th>Zeit</th><th>Prüfer</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>`;
+}
+
+const entstoerungZeilenHTML = s => pruefzeilen(s).filter(z => z.entstoerung).map(z => {
+  const u = uebergabewertZu(s, z), wert = u && messwertText(u);
+  return pruefzeileHTML(s, z, wert
+    ? `<span class="bd-nachtrag">bei Übergabe: ${escapeHtml(wert)}</span>` : '');
+}).join('');
 
 /* Die Übergabe. Sie steht unter den Prüfzeilen und nicht in ihnen: nach 3.5
    ist sie erst beendet, wenn die befohlenen Übernahmemessungen abgeschlossen

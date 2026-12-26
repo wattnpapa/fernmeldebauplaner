@@ -3009,6 +3009,9 @@ body.nacht .bau-nachtrag > .gruppen-titel {
 /* `.pz-abschluss` und nicht `.pz-fuss`: den Namen trägt schon die Fusszeile
    der Punktliste weiter oben in dieser Datei. */
 .pz-abschluss { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+.pz-abschluss .knopf { margin-left: auto; margin-right: 10px; }
+.pz-entstoerung { margin: 16px 0 8px; font-size: 13px; }
+.pz-vergleich { margin: 8px 0 0; }
 .bu-felder { margin-top: 10px; }
 /* Schmal je Feld eine Zeile: in zwei Spalten maß das Feld „Zeitpunkt“ bei
    390 px 118 px für Datum, Kalenderzeichen und „Jetzt“ – die Uhrzeit des

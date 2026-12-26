@@ -11,7 +11,7 @@ import {
   astHoehe, ABSCHNITT_EBENEN,
   projektListe, speicherBelegung, SPEICHER_KONTINGENT, dateisicherung, id, neuerPunkt,
   BAUSTAENDE, baustandById, mengeOderNichts, PLANPUNKTARTEN, planKennung, ladeAlle,
-  baustandDerPlanung
+  baustandDerPlanung, zaehltZurUebergabe
 } from './state.js';
 import {
   kennzahlen, gesamtKennzahlen, segmentLaengen, kumuliert, escapeHtml, MELDUNG_UEBERFAELLIG_MIN,
@@ -87,6 +87,8 @@ import {
   materialzeilen, materialzeile, materialSetzen, materialFreiAnlegen, materialZeileLoeschen,
   materialSumme, materialSoll, baumeldungen,
   baumeldungAnlegen, baumeldungLoeschen, meldungenNachZeit,
+  entstoerungAnlegen, uebergabewertZu, offeneStoerungen, teilstreckeText, messwertText, stammText,
+  MESSGROESSEN,
   pruefungSichern, pruefzeilen, pruefzeileAnlegen, pruefzeileLoeschen, uebergabestand,
   absetzenVermerken, absetzstandGesamt, absenderText, truppAmGeraet, truppAmGeraetSetzen,
   nachtragSetzen, nachtragTag, nachtragBeobachten, zuletztVomBau, nachtragOffene, nachtragTagVon,
@@ -849,6 +851,7 @@ function baustandZaehlung(strecken, getrennt = false) {
   /* Die durchgefallene Prüfung zählt mit, aus demselben Grund: zugeklappt
      stand die Strecke sonst nur als eine der „gebaut“ da. */
   const durch = strecken.filter(s => bauBegonnen(s) && uebergabestand(s).durchgefallen).length;
+  const gestoert = strecken.filter(s => offeneStoerungen(s).length).length;
   /* „neu“ zählt Meldungen und keinen Stand: neben den Ständen addierte es sich
      im Review zu 13 bei neun Strecken. Es steht abseits der Zähler. */
   const stand = [...BAUSTAENDE].reverse().filter(b => zahl[b.id]).map(b => `${zahl[b.id]} ${b.kurz}`);
@@ -864,6 +867,7 @@ function baustandZaehlung(strecken, getrennt = false) {
      weiter hinter den Ständen. */
   const warnungen = [
     ...(durch ? [`⚠ ${durch} Prüfung nicht bestanden`] : []),
+    ...(gestoert ? [`⚠ ${gestoert} ${gestoert === 1 ? 'Störung' : 'Störungen'} nicht behoben`] : []),
     ...(zurueck ? [`⚠ ${zurueck} ${zurueck === 1 ? 'Übergabe' : 'Übergaben'} zurückgenommen`] : []),
     ...(spaet ? [`⚠ ${spaet} ohne Meldung länger als 2\u00a0h`] : []),
     ...(papier ? [`⚠ ${papier} Papier nachfragen seit ${AUSFALL_NACHFRAGE_MIN / 60}\u00a0h`] : [])
@@ -1485,7 +1489,9 @@ function streckenKarte(s) {
         : '') +
       bz.warnungen.map(w => `<span class="bz-warnung">⚠ ${escapeHtml(w)}${
         w === 'Prüfung nicht bestanden' && bz.durchStaemme.length
-          ? ` (${escapeHtml(bz.durchStaemme.join(', '))})` : ''}</span>`).join('') +
+          ? ` (${escapeHtml(bz.durchStaemme.join(', '))})`
+        : w === 'Störung nicht behoben' && bz.stoerStaemme.length
+          ? ` (${escapeHtml(bz.stoerStaemme.join(', '))})` : ''}</span>`).join('') +
       /* Der Ausfall steht an der Strecke und nimmt der Überfälligkeit den
          Platz: wer auf Papier baut, schweigt planmäßig. */
       (bz.ausfall ? `<span class="bz-warnung">⚠ ${escapeHtml(bz.ausfall)}${
@@ -3497,7 +3503,7 @@ function punktZeile(s, pt, i, aktiv, seg, kum) {
   const loeschen = () => {
     store.aendern(() => {
       s.punkte = s.punkte.filter(x => x.id !== pt.id);
-      sollPunktGeloescht(s, pt.id);
+      sollPunktGeloescht(s, pt.id, i + 1);
       s.punkte.forEach((q, j) => {
         if (q._manuell) return;
         if (j === 0) q.art = 'start';
@@ -8459,7 +8465,7 @@ function bauUebergabeBlock(s, k) {
   const box = el('div', 'feldgruppe bau-uebergabe');
   box.appendChild(el('h3', 'gruppen-titel', 'Prüfung und Übergabe'));
 
-  const zeilen = pruefzeilen(s);
+  const zeilen = pruefzeilen(s).filter(zaehltZurUebergabe);
   if (!zeilen.length) {
     box.appendChild(el('p', 'klein',
       'Auf allen Leitungsstämmen sind Messungen vorzunehmen, bei Verbindungs- ' +
@@ -8539,6 +8545,20 @@ function bauUebergabeBlock(s, k) {
     }, 'klein primaer'));
     box.appendChild(r);
   }
+
+  /* Die Entstörung steht hinter der Übergabe und nicht zwischen den Stämmen:
+     dort läse sich eine durchgefallene Nachmessung als fehlende Übernahme. */
+  const nachmessungen = pruefzeilen(s).filter(z => z.entstoerung);
+  if (nachmessungen.length) {
+    box.appendChild(el('h4', 'pz-entstoerung', 'Entstörung'));
+    const offen = offeneStoerungen(s);
+    if (offen.length) {
+      box.appendChild(el('p', 'bau-warnung',
+        `Störung nicht behoben: ${escapeHtml(offen.map(z => stammText(s, z) || 'ein Stamm').join('; '))}. ` +
+        'Nach der Reparatur noch einmal nachmessen.'));
+    }
+    for (const z of nachmessungen) box.appendChild(pruefZeile(s, z));
+  }
   return box;
 }
 
@@ -8548,6 +8568,7 @@ function bauUebergabeBlock(s, k) {
    Lager, und am Bauort ist genau dieser Unterschied der Punkt. */
 function pruefZeile(s, z) {
   const zeile = el('div', 'pz-zeile' + (z.bestanden === false ? ' gefallen' : ''));
+  zeile.dataset.pz = z.id;
   const felder = el('div', 'pz-felder');
   felder.appendChild(feld('Stamm', z.stamm, w => schreib(() => { z.stamm = w; }),
     { platzhalter: 'z. B. Stamm 1' }));
@@ -8569,11 +8590,40 @@ function pruefZeile(s, z) {
     }, 'bau'),
     { typ: 'select', werte: [['offen', 'noch offen'], ['ja', 'bestanden'], ['nein', 'nicht bestanden']] }),
     'bestanden-' + z.id));
-  felder.appendChild(feld('Messwert / Bemerkung', z.ergebnis,
-    w => schreib(() => { z.ergebnis = w; }),
-    { platzhalter: 'z. B. 96 Ω' }));
   felder.appendChild(feld('Prüfer', z.pruefer, w => schreib(() => { z.pruefer = w; }), {}));
+  /* Teilstrecke aus den geplanten Punkten, gespeichert als Kennung – wie beim
+     Bauabschnitt. Ein inzwischen gelöschter Punkt steht mit seiner alten Nummer
+     in der Auswahl, sonst zeigte das Feld „Anfang“ für ein Stück, das dort
+     nicht beginnt. */
+  const grenze = (titel, f, leer) => {
+    const werte = [['', leer], ...planpunktWahl(s)];
+    if (z[f] && !werte.some(([w]) => w === z[f])) {
+      werte.push([z[f], teilstreckeText(s, { vonPunkt: z[f] }).replace('ab ', '')]);
+    }
+    return merkeFeld(feld(titel, z[f] || '',
+      w => store.aendern(() => { z[f] = w || null; }, 'bau'),
+      { typ: 'select', werte }), `pz-${f}-${z.id}`);
+  };
+  felder.appendChild(grenze('von Punkt', 'vonPunkt', 'Anfang'));
+  felder.appendChild(grenze('bis Punkt', 'bisPunkt', 'Ende'));
+  /* Bei der Sprechprobe gibt es nichts abzulesen – die drei Felder stünden dort
+     leer und sähen vergessen aus. Was schon drinsteht, bleibt sichtbar. */
+  for (const m of MESSGROESSEN) {
+    if (z.art === 'sprechprobe' && !Number.isFinite(z[m.feld])) continue;
+    felder.appendChild(feld(`${m.name} (${m.einheit})`, z[m.feld],
+      w => schreib(() => { z[m.feld] = w === '' ? null : w; }), { typ: 'number', min: 0 }));
+  }
+  felder.appendChild(feld('Bemerkung', z.ergebnis,
+    w => schreib(() => { z.ergebnis = w; }), {}));
   zeile.appendChild(felder);
+
+  if (z.entstoerung) {
+    const u = uebergabewertZu(s, z);
+    const wert = u && messwertText(u);
+    zeile.appendChild(el('p', 'klein pz-vergleich', wert
+      ? `Bei der Übergabe (${escapeHtml(teilstreckeText(s, u) || 'ganze Leitung')}): <b>${escapeHtml(wert)}</b>`
+      : 'Kein Übergabewert zu diesem Stamm eingetragen.'));
+  }
 
   /* Die Uhrzeit der Prüfung ist ein Feld wie an Punkt und Meldung. Sie stand
      hier nur als Text und war die Zeit, zu der „+ Stamm“ getippt wurde – beim
@@ -8583,6 +8633,19 @@ function pruefZeile(s, z) {
     store.aendern(() => { z.zeit = iso; }, 'bau'), false, ohneUhrTag(s, z)));
   const fuss = el('div', 'pz-abschluss');
   fuss.appendChild(el('span', 'klein', z.nachgetragen ? 'vom Papier nachgetragen' : ''));
+  /* Erst nach der Übergabe: davor ist eine zweite Messung keine Entstörung,
+     sondern dieselbe Zeile mit neuem Ergebnis. */
+  const stand = uebergabestand(s);
+  if (!z.entstoerung && (stand.uebergeben || (s.bau && s.bau.stand === 'uebergeben'))) {
+    fuss.appendChild(knopf('Störung: nachmessen', () => {
+      let neu;
+      store.aendern(() => { neu = entstoerungAnlegen(s, z); }, 'bau');
+      requestAnimationFrame(() => {
+        const ziel = document.querySelector(`#bau-liste [data-pz="${CSS.escape(neu.id)}"]`);
+        if (ziel) ziel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    }, 'klein'));
+  }
   const weg = el('button', 'mini-knopf gefahr', '✕');
   weg.title = 'Stamm löschen';
   const loeschen = () => {
@@ -8595,7 +8658,7 @@ function pruefZeile(s, z) {
   weg.onclick = () => {
     const inhalt = [
       z.bestanden === true ? 'bestanden' : z.bestanden === false ? 'nicht bestanden' : '',
-      String(z.ergebnis || '').trim(),
+      messwertText(z),
       String(z.pruefer || '').trim() && `Prüfer ${String(z.pruefer).trim()}`
     ].filter(Boolean);
     if (!inhalt.length) { loeschen(); return; }

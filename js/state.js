@@ -12,7 +12,7 @@ import {
 } from './bosfunk.js';
 import { gueltigerUmkreis } from './ausbreitung.js';
 
-export const SCHEMA = 21;
+export const SCHEMA = 22;
 const KEY_PROJEKTE = 'fbp.projekte.v1';
 const KEY_AKTIV    = 'fbp.aktiv.v1';
 const KEY_VERLAUF  = 'fbp.verlauf.v1';   // Rückgängig-Verlauf, im Sitzungsspeicher
@@ -707,13 +707,26 @@ export function neueBaumeldung(o = {}) {
 /* Eine Prüfzeile je Leitungsstamm. `bestanden` ist bewusst dreiwertig: `null`
    heisst „noch nicht geprüft“ und nicht „durchgefallen“. Zwei Werte zwängen
    eine ungeprüfte Leitung in eines der beiden Lager, und am Bauort ist der
-   Unterschied zwischen „noch nicht“ und „nicht bestanden“ der ganze Punkt. */
+   Unterschied zwischen „noch nicht“ und „nicht bestanden“ der ganze Punkt.
+
+   Schema 22: `vonPunkt`/`bisPunkt` grenzen die Messung auf eine Teilstrecke
+   ein (beide leer: ganze Leitung), und die drei Messgrößen stehen als Zahl für
+   sich. `entstoerung` trägt bei einer Nachmessung nach der Übergabe den
+   Zeitpunkt, zu dem ihre Zeile angelegt wurde, sonst ist es leer. Ein bloßes
+   Ja/Nein reichte nicht: an diesem Stempel erkennt der Planer beim Einspielen
+   dieselbe Zeile wieder, auch wenn sich Ergebnis und Uhrzeit geändert haben. */
 export function neuePruefzeile(o = {}) {
   return {
     id: id(),
     stamm: String(o.stamm || ''),
     art: PRUEFARTEN.some(a => a.id === o.art) ? o.art : PRUEFARTEN[0].id,
+    vonPunkt: o.vonPunkt || null,
+    bisPunkt: o.bisPunkt || null,
+    schleife: null,
+    isolation: null,
+    daempfung: null,
     ergebnis: '',
+    entstoerung: String(o.entstoerung || ''),
     bestanden: null,
     zeit: o.zeit ?? new Date().toISOString(),
     pruefer: '',
@@ -728,6 +741,17 @@ export function neuePruefzeile(o = {}) {
 export function neuePruefung() {
   return { staemme: [], uebergabeAn: '', uebergabeZeit: '', uebergabeName: '' };
 }
+
+/* Ein Punkt der Teilstrecke, den es im Plan nicht mehr gibt, wird zur alten
+   Nummer eingefroren („~4“). Ihn wie sonst auf `null` zu setzen hieße hier
+   „ganze Leitung“ – der Messwert eines Stücks stünde dann als Wert der ganzen
+   Strecke da, und genau danach sucht der Entstörtrupp den Fehler. */
+export const alterPunkt = nr => '~' + (Number.isInteger(nr) && nr > 0 ? nr : '?');
+export const istAlterPunkt = w => typeof w === 'string' && /^~(\d{1,5}|\?)$/.test(w);
+
+/** Nur was zur Übergabe zählt: eine Nachmessung bei der Entstörung hebt eine
+ *  geschehene Übergabe nicht auf (Hdb Feldfernkabelbau, 3.5). */
+export const zaehltZurUebergabe = z => !!z && !z.entstoerung;
 
 /** Trägt diese Prüfung überhaupt etwas? */
 export const pruefungGehaltvoll = pr => !!(pr && ((pr.staemme || []).length ||
@@ -1427,7 +1451,13 @@ function pruefungNormalisieren(roh) {
     staemme: (Array.isArray(roh.staemme) ? roh.staemme : []).map(z => ({
       ...neuePruefzeile(z),
       id: z?.id || id(),
+      vonPunkt: typeof z?.vonPunkt === 'string' && z.vonPunkt ? z.vonPunkt : null,
+      bisPunkt: typeof z?.bisPunkt === 'string' && z.bisPunkt ? z.bisPunkt : null,
+      schleife: mengeOderNichts(z?.schleife),
+      isolation: mengeOderNichts(z?.isolation),
+      daempfung: mengeOderNichts(z?.daempfung),
       ergebnis: String(z?.ergebnis || ''),
+      entstoerung: String(z?.entstoerung || '').slice(0, 40),
       bestanden: z?.bestanden === true ? true : (z?.bestanden === false ? false : null),
       zeit: String(z?.zeit || ''),
       pruefer: String(z?.pruefer || ''),
@@ -1646,7 +1676,11 @@ export function migrieren(p) {
            abgeschriebenen Eintrag. Ältere Einträge tragen keinen – eine Zeile
            von 19 ohne Uhrzeit bekommt den Tag aus ihrer Nachbarschaft
            (`tagFuerEintrag` in `ui.js`), nicht aus der Migration: dort wäre er
-           geraten. */
+           geraten.
+
+           Schema 22 hat der Prüfzeile Teilstrecke, Messgrößen und den Vermerk
+           der Entstörung gegeben. Kein Schritt: „96 Ω“ im Bemerkungsfeld
+           bleibt dort stehen. Welche Messgröße gemeint war, steht nicht dabei. */
         bau: bauNormalisieren(s.bau)
       };
     }),
@@ -1739,6 +1773,11 @@ export function migrieren(p) {
       if (!eigene.has(a.ausfallNach)) a.ausfallNach = null;
     });
     if (!eigene.has(s.bau.ausfallNach)) s.bau.ausfallNach = null;
+    ((s.bau.pruefung && s.bau.pruefung.staemme) || []).forEach(z => {
+      for (const f of ['vonPunkt', 'bisPunkt']) {
+        if (z[f] && !eigene.has(z[f]) && !istAlterPunkt(z[f])) z[f] = alterPunkt();
+      }
+    });
     /* Material und Meldungen tragen dieselbe Zuordnung. Ein Verweis ins Leere
        machte die Zeile unsichtbar – der Bogen zeigt je Abschnitt, und zu einem
        Abschnitt, den es nicht gibt, gehört kein Bogen –, während sie in der

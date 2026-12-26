@@ -84,7 +84,7 @@ try {
   await seite.oeffne(adresse);
   await seite.warteAuf('!!window.fbp');
   b.pruefe(await seite.sichtbar('#karte'), 'Karte steht');
-  b.pruefe(await seite.auswerten('window.fbp.store.projekt.version') === 20, 'Schema 20');
+  b.pruefe(await seite.auswerten('window.fbp.store.projekt.version') === 22, 'Schema 22');
   b.gleich(await seite.text('#btn-modus.modus-schalter > .modus-name'), 'Planung',
     'Der Umschalter nennt den Modus, in dem man ist');
   /* Und klein darunter, wohin er führt: das ⇄ allein las ein Erstnutzer als
@@ -1620,6 +1620,127 @@ try {
     k.click(); return true;`);
   await seite.ruhe();
   b.gleich(await bau('bau.pruefung.staemme.length'), 1, 'Der zweite Stamm ist wieder weg');
+
+  b.abschnitt('Messgrößen, Teilstrecke und Entstörung');
+  const pzFeld = (n, titel) => `[...[...document.querySelectorAll('.pz-zeile')][${n}]
+    .querySelectorAll('.pz-felder .feld')].find(f => f.querySelector('.feld-titel').textContent === '${titel}')
+    .querySelector('input, select')`;
+  const pzSetzen = async (n, titel, wert) => {
+    await seite.auswerten(`const e = ${pzFeld(n, titel)}; e.value = ${JSON.stringify(wert)};
+      e.dispatchEvent(new Event(e.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); return true;`);
+    await new Promise(r => setTimeout(r, 150));
+    await seite.ruhe();
+  };
+  const vorMessung = await seite.auswerten(
+    'return JSON.stringify(window.fbp.store.projekt.strecken[0].bau)');
+  const plan = await seite.auswerten('return window.fbp.store.projekt.strecken[0].punkte.map(p => p.id)');
+  await pzSetzen(0, 'Schleife (Ω)', '96,5');
+  await pzSetzen(0, 'Isolation (MΩ)', '200');
+  await pzSetzen(0, 'Dämpfung (dB)', '3,2');
+  await pzSetzen(0, 'bis Punkt', plan[1]);
+  b.gleich(await bau(`(z => [z.schleife, z.isolation, z.daempfung, z.vonPunkt, z.bisPunkt === '${plan[1]}'].join())(bau.pruefung.staemme[0])`),
+    '96.5,200,3.2,,true', 'Drei Messgrößen mit Komma und die Teilstrecke stehen in der Prüfzeile');
+  await taste('.pz-zeile', 'Störung: nachmessen');
+  b.gleich(await seite.anzahl('.pz-zeile'), 2, 'Die Nachmessung ist eine eigene Zeile');
+  b.pruefe(/bis Punkt 2.*96,5\u00a0Ω.*3,2\u00a0dB/.test(await seite.text('.pz-vergleich') || ''),
+    'Der Übergabewert steht daneben');
+  await pzSetzen(1, 'Schleife (Ω)', '480');
+  await pzSetzen(1, 'Ergebnis', 'nein');
+  const stoerung = await seite.auswerten(`
+    const bd = await import('./js/baudoku.js'), t = await import('./js/teilen.js');
+    const st = await import('./js/state.js'), bm = await import('./js/baumeldung.js');
+    const P = window.fbp.store.projekt, s = P.strecken[0];
+    const klon = x => JSON.parse(JSON.stringify(x));
+    const r = { fertig: bd.uebergabestand(s).fertig, durch: bd.uebergabestand(s).durchgefallen,
+      warnung: bd.bauzeile(s).warnungen[0], alt: s.bau.pruefung.staemme[0].schleife };
+    // Meldung: erst durchgefallen, dann dieselbe Zeile bestanden
+    const Q = st.migrieren(klon(P)); Q.strecken[0].bau = null;
+    const m1 = klon(t.alsBaumeldung(P, [s], '1. FmTr'));
+    r.fassung = m1.fassung; r.lesbar = t.istBaumeldung(m1);
+    const zu = [Q.strecken[0].id];
+    bm.einspielen(Q, m1, zu);
+    const G = klon(P), g = G.strecken[0].bau.pruefung.staemme[1];
+    r.uebergabeBleibt = Q.strecken[0].bau.pruefung.uebergabeAn;
+    g.bestanden = true; g.schleife = 97; g.zeit = new Date(Date.now() + 1000).toISOString();
+    bm.einspielen(Q, klon(t.alsBaumeldung(G, G.strecken, '1. FmTr')), zu);
+    const q = Q.strecken[0].bau.pruefung.staemme;
+    r.nach = q.map(z => z.schleife + ':' + z.bestanden).join();
+    r.teil = q.every(z => z.bisPunkt === Q.strecken[0].punkte[1].id);
+    r.offen = bd.offeneStoerungen(Q.strecken[0]).length;
+    // zwei Teilstrecken desselben Stammes ersetzen einander nicht
+    const H = klon(G); H.strecken[0].bau.pruefung.staemme = [klon(G.strecken[0].bau.pruefung.staemme[0])];
+    Object.assign(H.strecken[0].bau.pruefung.staemme[0], { vonPunkt: H.strecken[0].punkte[1].id, bisPunkt: null, schleife: 50 });
+    bm.einspielen(Q, klon(t.alsBaumeldung(H, H.strecken, '2. FmTr')), zu);
+    r.zeilen = Q.strecken[0].bau.pruefung.staemme.map(z => bd.stammText(Q.strecken[0], z)).join(' | ');
+    // gelöschter Punkt: die alte Nummer bleibt, auch über Laden und Meldung
+    const D = klon(P), d = D.strecken[0], weg = d.punkte.splice(1, 1)[0];
+    bd.sollPunktGeloescht(d, weg.id, 2);
+    const E = st.migrieren(klon(D)).strecken[0];
+    r.geloescht = bd.teilstreckeText(E, E.bau.pruefung.staemme[0]);
+    const R = st.migrieren(klon(P)); R.strecken[0].bau = null; R.strecken[0].punkte.pop();
+    bm.einspielen(R, klon(m1), [R.strecken[0].id]);
+    r.planAnders = bd.teilstreckeText(R.strecken[0], R.strecken[0].bau.pruefung.staemme[0]);
+    // ganze Planung durch den Link
+    const link = await t.alsLink(P);
+    const L = st.migrieren(await t.planungAusFragment(link.slice(link.indexOf('#'))));
+    const l = L.strecken[0];
+    r.link = l.bau.pruefung.staemme.map(z => bd.stammText(l, z) + ' ' + bd.messwertText(z) + ' ' + !!z.entstoerung).join(' | ');
+    // ohne neue Felder bleibt die Meldung für ältere Seiten lesbar
+    const A = klon(P); A.strecken[0].bau = JSON.parse(${JSON.stringify(vorMessung)});
+    r.fassungAlt = t.alsBaumeldung(A, A.strecken, 'x').fassung;
+    return r;`);
+  b.pruefe(stoerung.fertig === true && stoerung.durch === 0 && stoerung.alt === 96.5,
+    'Eine durchgefallene Nachmessung hebt die Übergabe nicht auf und lässt den Übergabewert stehen');
+  b.gleich(stoerung.warnung, 'Störung nicht behoben', 'Die Strecke meldet die offene Störung');
+  b.pruefe(/Störung nicht behoben: Stamm 1, bis Punkt 2/.test(await seite.text('.bau-uebergabe .bau-warnung') || ''),
+    'Der Bau-Reiter nennt Stamm und Teilstrecke');
+  b.pruefe(stoerung.fassung === 2 && stoerung.lesbar && stoerung.fassungAlt === 1,
+    'Fassung 2 geht nur hinaus, wo die neuen Felder gefüllt sind');
+  b.gleich(stoerung.uebergabeBleibt, 'FGr N 2. BA', 'Auch beim Planer bleibt die Übergabe bestehen');
+  b.gleich(stoerung.nach, '96.5:true,97:true', 'Die zweite Meldung führt die Nachmessung nach, statt sie zu verdoppeln');
+  b.pruefe(stoerung.teil && stoerung.offen === 0, 'Die Teilstrecke zeigt auf den Plan des Planers, die Störung ist erledigt');
+  b.pruefe(/bis Punkt 2.*ab Punkt 2/.test(stoerung.zeilen), `Zwei Teilstrecken eines Stammes stehen nebeneinander (${stoerung.zeilen})`);
+  b.gleich(stoerung.geloescht, 'bis Punkt 2 (alte Nr.)', 'Ein gelöschter Punkt macht aus der Teilstrecke keine ganze Leitung');
+  b.gleich(stoerung.planAnders, 'bis Punkt 2 (alte Nr.)', 'Ebenso, wenn der Plan beim Empfänger anders ist');
+  b.gleich(stoerung.link.replace(/\u00a0/g, ' '), 'Stamm 1, bis Punkt 2 Schleife 96,5 Ω · Isolation 200 MΩ · Dämpfung 3,2 dB false | ' +
+    'Stamm 1, bis Punkt 2 Schleife 480 Ω true', 'Alles übersteht den Link');
+
+  for (const [format, ausrichtung, farbe] of [['a4', 'hoch', 'farbe'], ['a4', 'quer', 'sw'],
+    ['a3', 'hoch', 'sw'], ['a3', 'quer', 'farbe']]) {
+    await seite.auswerten(`
+      window.fbpDruckAlt ??= localStorage.getItem('fbp.druck.v1');
+      localStorage.setItem('fbp.druck.v1', JSON.stringify({ ...JSON.parse(window.fbpDruckAlt || '{}'),
+        format: '${format}', ausrichtung: '${ausrichtung}', farbe: '${farbe}', baunachweis: true }));
+      const m = await import('./js/bauauftrag.js');
+      m.oeffneBaudoku(window.fbp.store.projekt.strecken[0].id); return true;`);
+    await seite.warteAuf('!!document.querySelector("#druck .tab-pruef")', 20000);
+    const blatt = await seite.auswerten(`
+      const tab = [...document.querySelectorAll('#druck .tab-pruef')];
+      return { text: tab.map(t => t.textContent.replace(/\\s+/g, ' ')).join(' # '),
+        ueber: tab.some(t => { const i = t.closest('.bl-inhalt').getBoundingClientRect(), r = t.getBoundingClientRect();
+          return r.right > i.right + 1 || r.bottom > i.bottom + 1; }) };`);
+    b.pruefe(/bis Punkt 2.*Schleife 96,5 Ω.*#.*480 Ω.*bei Übergabe: Schleife 96,5 Ω/.test(blatt.text) && !blatt.ueber,
+      `Die Baudokumentation zeigt beides nebeneinander, nichts steht über (${format} ${ausrichtung} ${farbe})`);
+    await seite.auswerten(`const m = await import('./js/bauauftrag.js'); m.schliesseBauauftrag();
+      m.oeffneBauauftrag(window.fbp.store.projekt.strecken[0].id); return true;`);
+    await seite.warteAuf('!!document.querySelector("#druck .tab-nachweis-pruefung")', 20000);
+    const vordruck = await seite.auswerten(`
+      const t = document.querySelector('#druck .tab-nachweis-pruefung');
+      const i = t.closest('.bl-inhalt').getBoundingClientRect(), r = t.getBoundingClientRect();
+      return { kopf: [...t.querySelectorAll('th')].map(x => x.textContent).join('|'),
+        zellen: [...t.rows].every(z => z.cells.length === t.rows[0].cells.length),
+        ueber: r.right > i.right + 1 || r.bottom > i.bottom + 1,
+        eng: [...t.querySelectorAll('th')].some(x => x.scrollWidth > x.clientWidth + 1) };`);
+    b.pruefe(/Punkt von–bis\|Schleife Ω\|Isolation MΩ\|Dämpfung dB/.test(vordruck.kopf) && vordruck.zellen &&
+      !vordruck.ueber && !vordruck.eng, `Der Vordruck trägt dieselben Felder (${format} ${ausrichtung}: ${JSON.stringify(vordruck)})`);
+    await seite.auswerten(`const m = await import('./js/bauauftrag.js'); m.schliesseBauauftrag(); return true;`);
+    await seite.ruhe();
+  }
+  await seite.auswerten(`
+    if (window.fbpDruckAlt) localStorage.setItem('fbp.druck.v1', window.fbpDruckAlt);
+    else localStorage.removeItem('fbp.druck.v1');
+    window.fbp.store.aendern(p => { p.strecken[0].bau = JSON.parse(${JSON.stringify(vorMessung)}); }, 'bau'); return true;`);
+  await seite.ruhe();
 
   // ------------------------------------------------------------ Karte im Baumodus
 
@@ -4257,7 +4378,7 @@ try {
       ausfall: [b.ausfallZeit, b.ausfallNach, b.abschnitte[0].ausfallZeit, b.abschnitte[0].ausfallNach],
       von: b.abschnitte[0].vonPunkt === p.strecken[0].punkte[0].id,
       zeiten: b.punkte.map(x => x.zeit) });`).then(JSON.parse);
-  b.gleich(alt18.version, 20, 'Er wird auf Schema 20 gehoben');
+  b.gleich(alt18.version, 22, 'Er wird auf Schema 22 gehoben');
   b.gleich(alt18.quellen.join(','), 'standort,karte',
     'Die Herkunft bleibt, eine unbekannte fällt auf „Karte“ wie bisher');
   b.pruefe(alt18.nachgetragen.every(x => x === '') && alt18.ausfall.every(x => !x),
@@ -4278,7 +4399,7 @@ try {
     return JSON.stringify({ version: p.version, tag: b.nachtragTag, nachgetragen: !!b.nachgetragen,
       zeit: b.zeit, f99: st.stammtVonNeuerer({ version: 99 }), f19: st.stammtVonNeuerer({ version: 19 }),
       fOhne: st.stammtVonNeuerer({}), v99: neuer.version });`).then(JSON.parse);
-  b.pruefe(alt19.version === 20 && alt19.tag === '' && alt19.nachgetragen && alt19.zeit === '',
+  b.pruefe(alt19.version === 22 && alt19.tag === '' && alt19.nachgetragen && alt19.zeit === '',
     'Ein Stand von Schema 19 öffnet; der Bautag fehlt dort und wird nicht geraten');
   b.pruefe(alt19.f99 && !alt19.f19 && !alt19.fOhne, 'Eine höhere Version wird erkannt, eine gleiche oder fehlende nicht');
   /* Z10: über „Datei laden“ sagt ein Dialog, dass nicht alles gelesen wird.
@@ -5935,7 +6056,7 @@ try {
   const neuerAlsWir = await seite.auswerten(`
     const io = await import('./js/io.js');
     const st = await import('./js/state.js');
-    const m = { fassung: 2, planung: 'X', von: '1. FmTr',
+    const m = { fassung: 3, planung: 'X', von: '1. FmTr',
       strecken: [{ name: 'Strecke 1', bau: { punkte: [] } }] };
     const datei = new File([JSON.stringify(m)], 'meldung2.json', { type: 'application/json' });
     const vorher = window.fbp.store.projekt.id, anzahl = Object.keys(st.ladeAlle()).length;
@@ -5946,7 +6067,7 @@ try {
   b.pruefe(/neueren Version/.test(neuerAlsWir.fehler), `Die Datei wird als neuere Fassung benannt (${neuerAlsWir.fehler.slice(0, 60)})`);
   b.pruefe(neuerAlsWir.gleich && neuerAlsWir.anzahl === 0, 'Und die offene Planung bleibt, es entsteht keine „meldung2“');
   await seite.auswerten(`
-    const m = { fassung: 2, planung: 'X', von: '1. FmTr', strecken: [{ name: 'Strecke 1', bau: { punkte: [] } }] };
+    const m = { fassung: 3, planung: 'X', von: '1. FmTr', strecken: [{ name: 'Strecke 1', bau: { punkte: [] } }] };
     const strom = new Blob([JSON.stringify(m)]).stream().pipeThrough(new CompressionStream('deflate-raw'));
     const roh = new Uint8Array(await new Response(strom).arrayBuffer());
     let bin = ''; for (const c of roh) bin += String.fromCharCode(c);

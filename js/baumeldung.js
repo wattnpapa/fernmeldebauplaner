@@ -25,12 +25,14 @@
    von beidem nichts. */
 
 import {
-  bauNormalisieren, BAUSTAENDE, id as neueKennung, neuerBauabschnitt, bauBegonnen
+  bauNormalisieren, BAUSTAENDE, id as neueKennung, neuerBauabschnitt, bauBegonnen,
+  zaehltZurUebergabe
 } from './state.js';
 import {
-  bauabschnitte, istPunkte, baukennzahlen, abstandZurLinie, ABSEITS_SCHWELLE, truppName, uhrzeit
+  bauabschnitte, istPunkte, baukennzahlen, abstandZurLinie, ABSEITS_SCHWELLE, truppName, uhrzeit,
+  stammText, MESSGROESSEN
 } from './baudoku.js';
-import { bauAbdruck, meldungsCodeAus } from './teilen.js';
+import { bauAbdruck, meldungsCodeAus, teilkennung } from './teilen.js';
 import { materialById } from './vorschrift.js';
 
 /* Die Reihenfolge der Baustände, um sie vergleichen zu können. */
@@ -239,7 +241,8 @@ export function befund(projekt, meldung, zuordnung) {
        Trupp fragt die Auswahl nach (`bauUebergabeBlock` in ui.js) – sie lässt
        „trotzdem übergeben“ aber zu, und dann stand im Empfangsdialog nur der
        Standwechsel. */
-    const staemme = (m.bau && m.bau.pruefung && m.bau.pruefung.staemme) || [];
+    const staemme = ((m.bau && m.bau.pruefung && m.bau.pruefung.staemme) || [])
+      .filter(zaehltZurUebergabe);
     const uebergabeFraglich = !(m.bau && m.bau.stand === 'uebergeben') ? ''
       : !staemme.length ? 'ohne Prüfzeile'
       : staemme.some(z => z && z.bestanden === false) ? 'mit durchgefallener Prüfung'
@@ -625,7 +628,7 @@ function verdraengtNachInhalt(vorher, nachher, verloren) {
      längst, die Prüfzeile stand im Audit als „⚠ Verlust … 1 Prüfzeile“ da, wo
      der Trupp nur nachgemessen hatte. Ein Stamm ohne Namen zählt nicht als
      Treffer: „leer“ passt zu jedem anderen leeren. */
-  const stammVon = z => String((z && z.stamm) || '').trim().toLowerCase();
+  const stammVon = pruefSchluessel;
   const staemmeNachher = new Set((pn.staemme || []).map(stammVon).filter(Boolean));
   return {
     abschnitte: (v.abschnitte || []).filter(a => !namen.has(a.name)).length,
@@ -962,7 +965,7 @@ export function einspielen(projekt, meldung, zuordnung) {
            andere durch), der Vermerk ist erledigt – und die Sperre mit ihm. */
         bauJetzt.uebergabeZurueckZeit = ''; bauJetzt.uebergabeZurueckStaemme = '';
         bauJetzt.uebergabeZurueckWar = '';
-      } else if (!((pr && pr.staemme) || []).some(z => z.bestanden === false)) {
+      } else if (!((pr && pr.staemme) || []).some(z => zaehltZurUebergabe(z) && z.bestanden === false)) {
         /* Die Prüfung besteht wieder: die Warnung hat ihren Grund verloren. Die
            Sperre (`uebergabeZurueckWar`) bleibt, bis eine neuere Übergabe kommt. */
         bauJetzt.uebergabeZurueckZeit = ''; bauJetzt.uebergabeZurueckStaemme = '';
@@ -1122,6 +1125,12 @@ function aufloesen(ziel, m, planAbweicht) {
   for (const mm of (Array.isArray(roh.meldungen) ? roh.meldungen : [])) {
     if (mm) mm.abschnitt = abschnittKennung(mm.abschnitt);
   }
+  const staemme = roh.pruefung && roh.pruefung.staemme;
+  for (const z of (Array.isArray(staemme) ? staemme : [])) {
+    if (!z) continue;
+    z.vonPunkt = teilkennung(z.vonPunkt, punktKennung);
+    z.bisPunkt = teilkennung(z.bisPunkt, punktKennung);
+  }
   return bauNormalisieren(roh);
 }
 
@@ -1171,7 +1180,7 @@ function istPunkteOrdnen(ziel, punkte) {
 function ganzeStreckeErsetzen(ziel, frisch, ctx = {}) {
   const alt = ziel.bau;
   ziel.bau = frisch;
-  const hinweise = pruefungZusammenfuehren(frisch, frisch, ctx, alt ? alt.pruefung : null, true);
+  const hinweise = pruefungZusammenfuehren(frisch, frisch, ctx, alt ? alt.pruefung : null, true, ziel);
   /* Die Übergabe steht aus der Prüfung hier weiter da, der Stand aber kommt
      aus der Meldung – „im Bau“ neben einer eingetragenen Übergabe, und der
      Planer erfuhr nicht, welches von beiden gilt. Eine Übergabe ist geschehen
@@ -1180,7 +1189,7 @@ function ganzeStreckeErsetzen(ziel, frisch, ctx = {}) {
   const pr = frisch.pruefung;
   const uebergeben = !!(pr && (pr.uebergabeAn || pr.uebergabeZeit || pr.uebergabeName));
   if (uebergeben && rang(frisch.stand) < rang('uebergeben') &&
-      !(pr.staemme || []).some(z => z.bestanden === false)) {
+      !(pr.staemme || []).some(z => zaehltZurUebergabe(z) && z.bestanden === false)) {
     frisch.stand = 'uebergeben';
     hinweise.push({ standUebergeben: true });
   }
@@ -1270,7 +1279,7 @@ function abschnitteErsetzen(ziel, frisch, ctx = {}) {
 
   bau.stand = standNachTeilmeldung(bau.stand, frisch.stand);
 
-  const hinweise = pruefungZusammenfuehren(bau, frisch, ctx, bau.pruefung, false);
+  const hinweise = pruefungZusammenfuehren(bau, frisch, ctx, bau.pruefung, false, ziel);
   if (behalten.zahl) hinweise.push({ papierBehalten: behalten.zahl });
   if (behalten.verdraengt.length) hinweise.push({ papierVerdraengt: behalten.verdraengt });
   if (doppelt.punkte || doppelt.meldungen) hinweise.push({ doppeltEntfernt: doppelt });
@@ -1372,6 +1381,16 @@ function papierBehalten(bau, frisch, betroffen, ziel) {
   };
 }
 
+/* Welche Prüfzeile dieselbe Messstelle meint: Stamm, Teilstrecke und – bei der
+   Entstörung – der Stempel ihrer Zeile. Ohne die Teilstrecke ersetzte die
+   Messung „Punkt 2–4“ die von „Punkt 4–7“ desselben Stammes, ohne den Stempel
+   die Nachmessung den Übergabewert. Leer ohne Stamm und Teilstrecke. */
+function pruefSchluessel(z) {
+  const name = String((z && z.stamm) || '').trim().toLowerCase();
+  if (!z || !(z.vonPunkt || z.bisPunkt || z.entstoerung)) return name;
+  return [name, z.vonPunkt || '', z.bisPunkt || '', z.entstoerung || ''].join('|');
+}
+
 /* Ein Prüfergebnis in Worten, für die Hinweise des Empfangsdialogs */
 const ergebnisWort = z => z.bestanden === false ? 'durchgefallen'
   : z.bestanden === true ? 'bestanden' : 'offen';
@@ -1415,13 +1434,14 @@ const ergebnisWort = z => z.bestanden === false ? 'durchgefallen'
  *
  * Zurück kommt, was der Planer lesen muss – je Stamm ein Eintrag.
  */
-function pruefungZusammenfuehren(bau, frisch, ctx, hier, ganze) {
+function pruefungZusammenfuehren(bau, frisch, ctx, hier, ganze, ziel) {
   const hinweise = [];
   const neu = frisch.pruefung;
   const hatUebergabe = pr => !!(pr && (pr.uebergabeAn || pr.uebergabeZeit || pr.uebergabeName));
-  const name = z => String((z && z.stamm) || '').trim();
-  const schluessel = z => name(z).toLowerCase();
-  const gemessen = z => z.bestanden !== null || !!String(z.ergebnis || '').trim();
+  const name = z => stammText(ziel, z);
+  const schluessel = pruefSchluessel;
+  const gemessen = z => z.bestanden !== null || !!String(z.ergebnis || '').trim() ||
+    MESSGROESSEN.some(m => Number.isFinite(z[m.feld]));
   const vonHier = new Set(hier ? hier.staemme : []);
   let ergebnis = hier || neu || null;
   /* Jede Zeile, die hier danach gilt, trägt den Absender der Meldung, aus der
@@ -1468,7 +1488,8 @@ function pruefungZusammenfuehren(bau, frisch, ctx, hier, ganze) {
     }
   }
 
-  const durchgefallen = ergebnis ? ergebnis.staemme.filter(z => z.bestanden === false) : [];
+  const durchgefallen = ergebnis
+    ? ergebnis.staemme.filter(z => zaehltZurUebergabe(z) && z.bestanden === false) : [];
   /* Bei der Meldung ohne Abschnitt sperrt nur, was von hier stammt: ein Trupp,
      der „trotzdem übergeben“ wählt, steht mit seiner eigenen Messung da – das
      sagt der Dialog schon vorher (`uebergabeFraglich`). */

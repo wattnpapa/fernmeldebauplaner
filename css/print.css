@@ -679,6 +679,14 @@ body.druckansicht { overflow: hidden; }
 .tab-nachweis-pruefung th:nth-child(3) { width: 24%; }
 .tab-nachweis-pruefung th:nth-child(4), .tab-nachweis-pruefung th:nth-child(5) { width: 8%; }
 .tab-nachweis-pruefung th:nth-child(6), .tab-nachweis-pruefung th:nth-child(7) { width: 9%; }
+/* Mit drei Messgrößen statt eines Feldes: jede so breit, dass „120,5“ von Hand
+   hineinpasst. Was übrig bleibt, gehört Stamm und Prüfer. */
+.tab-nachweis-pruefung.mit-messung th { width: 9%; }
+.tab-nachweis-pruefung.mit-messung th:nth-child(2) { width: 11%; }
+/* Der Tabellenkopf steht in Versalien – aus „dB“ würde „DB“. */
+.masseinheit { text-transform: none; }
+.tab-nachweis-pruefung.mit-messung th:first-child,
+.tab-nachweis-pruefung.mit-messung th:last-child { width: auto; }
 /* Was der Planer schon weiß, steht vorgedruckt in der Schreibzeile – der
    Trupp eines Bogens bei mehreren Trupps. Kräftig, damit der Bogen auf dem
    Klemmbrett nicht mit dem des anderen Trupps verwechselt wird. */
